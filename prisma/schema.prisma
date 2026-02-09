@@ -1,0 +1,34 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Account {
+  id        Int        @id @default(autoincrement())
+  uuid      String     @unique // Claude organization UUID (auto-extracted from cookie lastActiveOrg)
+  name      String // 账号名/邮箱
+  note      String     @default("")
+  headers   String // JSON: {"cookie": "xxx", "anthropic-device-id": "xxx"}
+  proxy     String     @default("") // host:port:user:pass
+  status    String     @default("active") // active | paused | error
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  usageLogs UsageLog[]
+}
+
+model UsageLog {
+  id                  Int       @id @default(autoincrement())
+  accountId           Int
+  fiveHourUtilization Float
+  sevenDayUtilization Float
+  fiveHourResetsAt    DateTime?
+  sevenDayResetsAt    DateTime?
+  timestamp           DateTime  @default(now())
+  account             Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, timestamp])
+}

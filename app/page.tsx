@@ -1,65 +1,204 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import * as React from "react";
+import useSWR from "swr";
+import { Plus, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { AccountTable } from "@/components/account-table";
+import {
+  AccountDialog,
+  DeleteConfirmDialog,
+} from "@/components/account-dialog";
+import { UsageDetailDialog } from "@/components/usage-detail-dialog";
+import { UsageOverviewChart } from "@/components/usage-overview-chart";
+import { AccountWithUsage } from "@/lib/types";
+
+const fetcher = (url: string) =>
+  fetch(url).then((res) => {
+    if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+    return res.json();
+  });
+
+export default function DashboardPage() {
+  const {
+    data: accounts,
+    isLoading,
+    mutate,
+  } = useSWR<AccountWithUsage[]>("/api/accounts", fetcher, {
+    refreshInterval: 300000,
+  });
+
+  // Dialog states
+  const [accountDialogOpen, setAccountDialogOpen] = React.useState(false);
+  const [editingAccount, setEditingAccount] =
+    React.useState<AccountWithUsage | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = React.useState(false);
+  const [deletingAccount, setDeletingAccount] =
+    React.useState<AccountWithUsage | null>(null);
+  const [usageDialogOpen, setUsageDialogOpen] = React.useState(false);
+  const [viewingAccount, setViewingAccount] =
+    React.useState<AccountWithUsage | null>(null);
+  const [refreshingId, setRefreshingId] = React.useState<number | null>(null);
+  const [isRefreshingAll, setIsRefreshingAll] = React.useState(false);
+
+  function handleAddAccount() {
+    setEditingAccount(null);
+    setAccountDialogOpen(true);
+  }
+
+  function handleEditAccount(account: AccountWithUsage) {
+    setEditingAccount(account);
+    setAccountDialogOpen(true);
+  }
+
+  function handleDeleteAccount(account: AccountWithUsage) {
+    setDeletingAccount(account);
+    setDeleteDialogOpen(true);
+  }
+
+  function handleViewHistory(account: AccountWithUsage) {
+    setViewingAccount(account);
+    setUsageDialogOpen(true);
+  }
+
+  async function handleRefreshAccount(account: AccountWithUsage) {
+    setRefreshingId(account.id);
+    try {
+      await fetch(`/api/accounts/${account.id}/fetch`, { method: "POST" });
+      await mutate();
+    } catch (err) {
+      console.error("Failed to refresh:", err);
+    } finally {
+      setRefreshingId(null);
+    }
+  }
+
+  async function handleSaveAccount(data: {
+    name: string;
+    headers: string;
+    proxy: string;
+    note: string;
+  }) {
+    if (editingAccount) {
+      // Update
+      const body: Record<string, string> = {
+        name: data.name,
+        note: data.note,
+      };
+      // Only include headers/proxy if they have actual values
+      if (data.headers && data.headers.trim()) body.headers = data.headers;
+      if (data.proxy && data.proxy.trim()) body.proxy = data.proxy;
+
+      const res = await fetch(`/api/accounts/${editingAccount.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Failed to update account" }));
+        throw new Error(err.error || "Failed to update account");
+      }
+    } else {
+      // Create
+      const res = await fetch("/api/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Failed to create account" }));
+        throw new Error(err.error || "Failed to create account");
+      }
+    }
+    await mutate();
+  }
+
+  async function handleConfirmDelete() {
+    if (!deletingAccount) return;
+    const res = await fetch(`/api/accounts/${deletingAccount.id}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) throw new Error("Failed to delete account");
+    await mutate();
+  }
+
+  async function handleRefreshAll() {
+    if (!accounts) return;
+    setIsRefreshingAll(true);
+    try {
+      const activeAccounts = accounts.filter((a) => a.status === "active");
+      await Promise.allSettled(
+        activeAccounts.map((account) =>
+          fetch(`/api/accounts/${account.id}/fetch`, { method: "POST" })
+        )
+      );
+      await mutate();
+    } finally {
+      setIsRefreshingAll(false);
+    }
+  }
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="min-h-screen bg-background">
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        {/* Header */}
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              Claude 用量监控
+            </h1>
+            <p className="text-muted-foreground text-sm mt-1">
+              监控所有 Claude 账号的用量情况，每小时自动采集
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleRefreshAll}>
+              <RefreshCw
+                className={`h-4 w-4 mr-1.5 ${isRefreshingAll ? "animate-spin" : ""}`}
+              />
+              全部刷新
+            </Button>
+            <Button size="sm" onClick={handleAddAccount}>
+              <Plus className="h-4 w-4 mr-1.5" />
+              添加账号
+            </Button>
+          </div>
+        </div>
+
+        {/* Account Table */}
+        <div className="mb-8">
+          <AccountTable
+            accounts={accounts ?? []}
+            isLoading={isLoading}
+            onEdit={handleEditAccount}
+            onDelete={handleDeleteAccount}
+            onRefresh={handleRefreshAccount}
+            onViewHistory={handleViewHistory}
+          />
+        </div>
+
+        {/* Overview Chart */}
+        <UsageOverviewChart />
+
+        {/* Dialogs */}
+        <AccountDialog
+          open={accountDialogOpen}
+          onOpenChange={setAccountDialogOpen}
+          account={editingAccount}
+          onSave={handleSaveAccount}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+        <DeleteConfirmDialog
+          open={deleteDialogOpen}
+          onOpenChange={setDeleteDialogOpen}
+          account={deletingAccount}
+          onConfirm={handleConfirmDelete}
+        />
+        <UsageDetailDialog
+          open={usageDialogOpen}
+          onOpenChange={setUsageDialogOpen}
+          account={viewingAccount}
+        />
+      </div>
     </div>
   );
 }
